@@ -94,6 +94,31 @@ threshold tuned on held-out data to look competitive. The simple vote with a
 pooled scale is easier to explain, has no tuned knobs beyond the frozen rule, and
 scores better on the swap test. It is what ships.
 
+### Why dictation is the weak style — measured, not guessed
+
+Counting features that clear the reliability floor of 0.8, from enrollment data
+only:
+
+| style | features clearing 0.8 | median reliability of the top 3 |
+|---|---|---|
+| mouse + keyboard | 10 of 14 | 4.39 |
+| touch / on-screen | 6 of 9 | 1.22 |
+| dictation + slow pointer | 6 of 9 | 1.53 |
+
+A dictation session yields six usable features, and 85% of six rounds up to six:
+one feature out of band and the session is challenged. The same rule on a
+keyboard session with ten features tolerates a miss. So the 0.500 FRR for
+dictation is not only weaker signal, it is the fraction rule meeting a thin
+feature set — the style has fewer independent things to measure, and the rule
+has no slack when the count is small.
+
+I am reporting that as the mechanism and **not** acting on it. Adjusting the
+fraction for small feature counts after seeing this table would be tuning on the
+test split, which is the one thing the condition asks me not to do. The honest
+next step for that style is a decision rule fixed in advance of a fresh
+recording set — for example "permit one out-of-band feature when fewer than
+eight are usable" — evaluated on data collected after the rule is written.
+
 ## Honest limits
 
 - **Synthetic data.** I have not recorded a real person and will not: the condition
