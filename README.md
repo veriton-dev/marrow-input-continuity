@@ -120,6 +120,12 @@ The simpler vote with a pooled scale is what ships.
 - **Mimics are the easy impostor here.** The generator's mimic copies gross habits
   only, so 0 of 108 is a real result about *that* model of a mimic, not evidence
   that a determined human imitator would be caught.
+- **Scale-invariance has one measured hole.** A stranger whose every duration is a
+  fixed multiple of the owner's is indistinguishable from the owner, because that
+  is exactly what dividing out pace is for. `REPORT.md` records the probe and the
+  number (9 of 10 features in band). It is a hard thing for a person to do on
+  purpose and does not defeat the method in practice, but it is a property of the
+  design and I would rather write it down than have someone find it.
 - **This is a continuity check, not authentication.** It raises the cost of an
   impostor and gives a plausible reason to ask for a second factor; it does not
   make impersonation impossible, and it should not be the only gate on a sensitive

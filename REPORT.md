@@ -119,6 +119,32 @@ next step for that style is a decision rule fixed in advance of a fresh
 recording set — for example "permit one out-of-band feature when fewer than
 eight are usable" — evaluated on data collected after the rule is written.
 
+### The cost of scale-free features, measured
+
+Making every feature a ratio has a price, and I found it by trying to break my own
+claim that train/check work on any recording in the documented format. I wrote
+sessions by hand, entirely outside `gen.py`, for two simulated people:
+person B was person A's recording with every duration multiplied by a constant.
+
+The result: **person A's profile opened on person B's session, 9 in-band out of
+10.** That is not a bug in the reader — the reader handled the hand-written files
+correctly, and the tests now cover that path. It is what the method is built to
+do: if you divide out pace, then a stranger whose every rhythm is a fixed multiple
+of yours looks like you.
+
+For a real impostor that is a narrow hole, because copying the *whole* temporal
+profile by a single constant is not something a person can do by watching. But it
+is the honest statement of what scale-invariance costs, and it is why the
+comparison I trust is the swap test and the mimic rate, not a claim that the
+method identifies anyone in general.
+
+Re-running the same probe with a person who differs in **rhythm** rather than
+speed — same mean inter-key interval, same mean hold, but bursty — the profile
+rejected them (5 of 10 in band, out on interval spread, rhythm entropy, movement
+gaps and pre-click moves). Both of those cases are now permanent tests
+(`tests/test_marrow.py`, the hand-written ones), so a future change to the feature
+set cannot quietly lose either behaviour.
+
 ## Honest limits
 
 - **Synthetic data.** I have not recorded a real person and will not: the condition
@@ -129,6 +155,10 @@ eight are usable" — evaluated on data collected after the rule is written.
   the true FRR could be a third of what is measured or twice it.
 - **Dictation is the hard case.** FRR 0.500 there means half of those owners get a
   challenge. As a prototype that is honest; as a product it is not done.
+- **Scale-invariance has a hole.** A stranger whose every duration is a fixed
+  multiple of the owner's is indistinguishable from the owner by construction —
+  measured above. It is hard to do deliberately and does not defeat the method in
+  practice, but it is a real property, not a theoretical one.
 - **Mimic model is weak on purpose.** The generator's mimic copies gross habits
   and nothing else. 0 of 108 says something about that mimic, not about a
   determined human imitator.

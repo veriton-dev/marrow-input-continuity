@@ -9,6 +9,7 @@ These are behaviour checks, not a benchmark: the benchmark is `marrow.py demo`.
 
 import json
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -178,6 +179,82 @@ def main():
     check("check prints JSON", out.stdout.strip().startswith("{"), out.stdout[:200])
     check("check exit code matches its verdict",
           (out.returncode == 0) == json.loads(out.stdout)["session_pass"], out.stdout[:200])
+
+    # 7b. a hand-written recording in the documented format trains and checks,
+    # independent of gen.py: nothing here came from the synthetic generator.
+    def handwritten(sid, seed, n_moves=400):
+        rnd = random.Random(seed)
+        rows = [{"schema": "marrow-recording-v1", "session_id": sid,
+                 "style": "mouse_keyboard", "capture": "handwritten-test",
+                 "screen": "fraction"}]
+        t, x, y = 0, 0.5, 0.5
+        jit = 0.002 * (1 + seed * 0.1)
+        for i in range(n_moves):
+            t += rnd.randint(8, 22)
+            x = max(0.0, min(1.0, x + rnd.gauss(0, jit)))
+            y = max(0.0, min(1.0, y + rnd.gauss(0, jit)))
+            rows.append({"t": t, "e": "move", "x": round(x, 4), "y": round(y, 4)})
+            if i % 40 == 7:
+                rows.append({"t": t + 30, "e": "down", "button": 1})
+                rows.append({"t": t + 30 + rnd.randint(70, 140), "e": "up", "button": 1})
+        for k in range(90):
+            t += max(40, int(rnd.gauss(150 + 30 * seed, 25)))
+            rows.append({"t": t, "e": "text", "src": "typed", "chars": 1,
+                         "hold_ms": max(30, int(rnd.gauss(60 + 12 * seed, 5)))})
+            if k % 17 == 5:
+                t += 400
+                rows.append({"t": t, "e": "back"})
+        path = os.path.join(td, sid + ".jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r) + "\n")
+        return path
+
+    def handwritten_other(sid, n_moves=400):
+        """A person who differs in RHYTHM, not speed: same mean inter-key interval
+        and mean hold, but bursty. A uniform speed-scaled copy is deliberately not
+        used here: see the scale-invariance note in REPORT.md - by construction the
+        ratios of such a copy are the original person's ratios."""
+        rnd = random.Random(99)
+        rows = [{"schema": "marrow-recording-v1", "session_id": sid,
+                 "style": "mouse_keyboard", "capture": "handwritten-test",
+                 "screen": "fraction"}]
+        t, x, y = 0, 0.4, 0.6
+        for i in range(n_moves):
+            t += rnd.choice([6, 6, 6, 9, 30, 45, 120])
+            x = max(0.0, min(1.0, x + rnd.gauss(0, 0.006)))
+            y = max(0.0, min(1.0, y + rnd.gauss(0, 0.006)))
+            rows.append({"t": t, "e": "move", "x": round(x, 4), "y": round(y, 4)})
+            if i % 25 == 3:
+                rows.append({"t": t + 20, "e": "down", "button": 1})
+                rows.append({"t": t + 20 + rnd.choice([40, 60, 300]), "e": "up", "button": 1})
+        for k in range(90):
+            t += rnd.choice([35, 40, 45, 300, 350, 400])
+            rows.append({"t": t, "e": "text", "src": "typed", "chars": 1,
+                         "hold_ms": rnd.choice([38, 42, 120, 125])})
+            if k % 9 == 2:
+                t += 300
+                rows.append({"t": t, "e": "back"})
+        path = os.path.join(td, sid + ".jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r) + "\n")
+        return path
+
+    hw = [handwritten("hw-%d" % i, 2.0) for i in range(3)]
+    hw_other = handwritten_other("hw-other")
+    hp = os.path.join(td, "hw-profile.json")
+    out = subprocess.run([sys.executable, os.path.join(HERE, "marrow.py"), "train",
+                          hp] + hw, cwd=HERE, capture_output=True, text=True)
+    check("hand-written sessions train a profile", out.returncode == 0, out.stderr[:200])
+    own = subprocess.run([sys.executable, os.path.join(HERE, "marrow.py"), "check",
+                          hp, hw[1]], cwd=HERE, capture_output=True, text=True)
+    check("hand-written own session passes", json.loads(own.stdout)["session_pass"],
+          own.stdout[:200])
+    other = subprocess.run([sys.executable, os.path.join(HERE, "marrow.py"), "check",
+                            hp, hw_other], cwd=HERE, capture_output=True, text=True)
+    check("hand-written other person does not pass",
+          not json.loads(other.stdout)["session_pass"], other.stdout[:200])
 
     # 8. no network, no writes outside the working directory
     src = open(os.path.join(HERE, "marrow.py"), encoding="utf-8").read()
