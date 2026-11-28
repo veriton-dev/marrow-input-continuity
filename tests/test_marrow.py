@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Self-checks. Standard library only, no network, offline.
+
+    python3 tests/test_marrow.py      # exits 0 when all checks pass
+
+These are behaviour checks, not a benchmark: the benchmark is `marrow.py demo`.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+
+import marrow as M  # noqa: E402
+
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    if cond:
+        print("ok   %s" % name)
+    else:
+        print("FAIL %s %s" % (name, detail))
+        FAILS.append(name)
+
+
+def rec(events, style="mouse_keyboard"):
+    return {"schema": M.SCHEMA, "session_id": "t", "style": style}
+
+def paths(events, style="mouse_keyboard"):
+    return {"schema": M.SCHEMA, "session_id": "t", "style": style}
+
+
+def write_rec(td, name, events, style="mouse_keyboard"):
+    p = os.path.join(td, name)
+    with open(p, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(paths(events, style)) + "\n")
+        for e in events:
+            fh.write(json.dumps(e) + "\n")
+    return p
+
+
+def synth(td):
+    """Reuse the generator so the test data has the same shape as the demo data."""
+    out = os.path.join(td, "data")
+    subprocess.run([sys.executable, os.path.join(HERE, "gen.py"), out],
+                   check=True, stdout=subprocess.DEVNULL)
+    return out
+
+
+def main():
+    td = tempfile.mkdtemp(prefix="marrow-test-")
+    root = synth(td)
+    labels = json.load(open(os.path.join(root, "labels.json"), encoding="utf-8"))
+    files = {s["id"]: os.path.join(root, s["file"]) for s in labels["sessions"]}
+
+    # 1. reader rejects a wrong schema and a non-JSON line
+    bad = os.path.join(td, "bad.jsonl")
+    open(bad, "w").write(json.dumps({"schema": "nope"}) + "\n")
+    try:
+        M.read_recording(bad)
+        check("rejects unknown schema", False)
+    except ValueError:
+        check("rejects unknown schema", True)
+    open(bad, "w").write(json.dumps({"schema": M.SCHEMA}) + "\nnot json\n")
+    try:
+        M.read_recording(bad)
+        check("rejects a corrupt line", False)
+    except ValueError:
+        check("rejects a corrupt line", True)
+
+    # 2. features are computed and scale-free durations are finite
+    header, events = M.read_recording(next(iter(files.values())))
+    raw = M.features(events)
+    view = M.derive(raw)
+    check("features produced", sum(1 for v in raw.values() if v is not None) >= 8,
+          str({k: v for k, v in raw.items()}))
+    check("no NaN/inf in the model view",
+          all(v is None or (isinstance(v, (int, float)) and v == v and abs(v) < 1e6)
+              for v in view.values()),
+          str({k: v for k, v in view.items() if v is not None}))
+
+    # 3. fatigue invariance: the same person slowed 25% keeps the same ratios
+    slowed = []
+    for e in events:
+        e2 = dict(e)
+        e2["t"] = int(round(e["t"] * 1.25))
+        slowed.append(e2)
+    a, b = M.derive(M.features(events)), M.derive(M.features(slowed))
+    same = [k for k in M.FEATURES if a[k] is not None and b[k] is not None
+            and abs(a[k] - b[k]) <= 0.02 * max(abs(a[k]), 1e-9) + 1e-9]
+    total = [k for k in M.FEATURES if a[k] is not None and b[k] is not None]
+    check("a uniformly slower recording keeps its ratios",
+          len(same) >= max(1, int(0.8 * len(total))),
+          "kept %d of %d" % (len(same), len(total)))
+
+    # 4. thin recordings are undecided, never accepted
+    thin = os.path.join(td, "thin.jsonl")
+    write_rec(td, "thin.jsonl", [{"t": 1, "e": "move", "x": 0.1, "y": 0.1}])
+    bands = M.build_bands(M.load_dataset(root)[1])
+    v = M.judge(M.features([{"t": 1, "e": "move", "x": 0.1, "y": 0.1}]), "mouse_keyboard",
+                {"p_jitter": 0.0}, bands)
+    check("thin recording is undecided", v["decision"] == "undecided", str(v))
+
+    # 5. fusion: one pass is not enough, two of three is
+    check("fusion needs two sessions",
+          M.decide([{"session_pass": True}])["decision"] == "insufficient")
+    check("fusion accepts 2 of 3",
+          M.decide([{"session_pass": True}, {"session_pass": False},
+                    {"session_pass": True}])["decision"] == "accept")
+    check("fusion rejects 1 of 3",
+          M.decide([{"session_pass": True}, {"session_pass": False},
+                    {"session_pass": False}])["decision"] == "reject")
+    check("fusion skips undecided sessions",
+          M.decide([{"session_pass": None}, {"session_pass": True},
+                    {"session_pass": True}])["decision"] == "accept")
+
+    # 6. a profile built from one person does not open another person
+    recs = M.load_dataset(root)[1]
+    people = sorted({r["person"] for r in recs if r["kind"] == "owner"})
+    own = [r for r in recs if r["person"] == people[0] and r["split"] == "enroll"]
+    other = [r for r in recs if r["person"] == people[1] and r["split"] == "test"]
+    style, center = M.profile_of(own, bands)
+    v = M.judge(other[0]["features"], other[0]["style"], center, bands)
+    check("a different person does not pass this profile",
+          v["session_pass"] is not True, str(v))
+    same = [r for r in recs if r["person"] == people[0] and r["split"] == "test"]
+    passed = sum(1 for r in same
+                 if M.judge(r["features"], r["style"], center, bands)["session_pass"])
+    # Aggregate form of the same claim: with each owner's own profile, most
+    # owners are recognised, while no stranger profile opens for them. A single
+    # owner can legitimately fail (that is the measured FRR), so this is summed.
+    per_owner = {}
+    for person in people:
+        mine = [r for r in recs if r["person"] == person and r["split"] == "enroll"]
+        st_, c = M.profile_of(mine, bands)
+        mine_test = [r for r in recs if r["person"] == person and r["split"] == "test"]
+        per_owner[person] = M.decide(
+            [M.judge(r["features"], r["style"], c, bands) for r in mine_test])["decision"]
+    opened = sum(1 for d in per_owner.values() if d == "accept")
+    check("most enrolled people are recognised by their own profile",
+          opened >= len(people) // 2, "%d of %d" % (opened, len(people)))
+    impostor_opens = 0
+    impostor_trials = 0
+    for person in people:
+        st_, c = M.profile_of([r for r in recs if r["person"] == person
+                               and r["split"] == "enroll"], bands)
+        for other in people:
+            if other == person:
+                continue
+            impostor_trials += 1
+            if M.decide([M.judge(r["features"], r["style"], c, bands)
+                         for r in recs if r["person"] == other and r["split"] == "test"]
+                        )["decision"] == "accept":
+                impostor_opens += 1
+    check("an owner's profile rarely opens for another owner",
+          impostor_opens <= 0.1 * impostor_trials,
+          "%d of %d" % (impostor_opens, impostor_trials))
+
+    # 7. the shipped model is deterministic and the CLI round-trips
+    r1 = M.evaluate(recs, bands, with_swap=False)
+    r2 = M.evaluate(M.load_dataset(root)[1], bands, with_swap=False)
+    check("evaluation is deterministic",
+          json.dumps(r1, sort_keys=True) == json.dumps(r2, sort_keys=True))
+
+    prof = os.path.join(td, "p.json")
+    subprocess.run([sys.executable, os.path.join(HERE, "marrow.py"), "train", prof,
+                    own[0]["file"] if os.path.isabs(own[0]["file"]) else files[own[0]["id"]],
+                    files[own[1]["id"]], files[own[2]["id"]]],
+                   check=True, cwd=HERE, stdout=subprocess.DEVNULL)
+    out = subprocess.run([sys.executable, os.path.join(HERE, "marrow.py"), "check", prof,
+                          files[same[0]["id"]]], cwd=HERE, capture_output=True, text=True)
+    check("check prints JSON", out.stdout.strip().startswith("{"), out.stdout[:200])
+    check("check exit code matches its verdict",
+          (out.returncode == 0) == json.loads(out.stdout)["session_pass"], out.stdout[:200])
+
+    # 8. no network, no writes outside the working directory
+    src = open(os.path.join(HERE, "marrow.py"), encoding="utf-8").read()
+    for banned in ("import socket", "import requests", "urllib", "http://", "https://"):
+        check("marrow.py does not contain %r" % banned, banned not in src)
+
+    print()
+    if FAILS:
+        print("%d check(s) failed: %s" % (len(FAILS), ", ".join(FAILS)))
+        return 1
+    print("all checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

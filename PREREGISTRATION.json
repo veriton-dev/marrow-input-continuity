@@ -1,0 +1,44 @@
+{
+ "declared_at": "2026-11-29T04:30:00Z",
+ "declared_before": "any test session was scored; the file was written after the feature set was fixed and before the demo results were computed",
+ "program": "marrow.py 1.0.0",
+ "data": {
+  "generator": "gen.py, seed 20261129",
+  "sessions": 150,
+  "split": {
+   "enroll": "3 sessions per owner, condition normal, used for the profile center",
+   "test": "3 sessions per owner (normal / tired / late) plus every stranger and mimic session"
+  },
+  "styles": ["mouse_keyboard", "dictation_pointer", "touch_onscreen"],
+  "caveat": "all data is synthetic. The generator is the ground truth, so these numbers measure whether the method recovers a signal the generator put there; they are not a claim about real users."
+ },
+ "model": {
+  "features": [
+   "p_jitter", "p_pause_frac", "p_dirchange", "p_path_eff", "p_speed_cv",
+   "p_preclick_moves", "move_gap_cv", "t_iki_cv", "t_iki_ac1", "t_burst_rate",
+   "t_rhythm_entropy", "t_corr_rate", "t_hold_over_iki", "t_dwell_times_speed"
+  ],
+  "scale_free": "every duration is divided by the same recording's own pace (median inter-key interval, median pointer speed); no absolute millisecond value is compared across sessions",
+  "within_person_scale": "pooled residual sd over the reference cohort's enrollment sessions (residual from each person's own mean, divided by its own degrees of freedom)",
+  "reliability_floor": 0.8,
+  "k_bands": 2.5,
+  "fraction_in_band": 0.85,
+  "min_features": 5,
+  "fusion": "2 of the last 3 usable sessions must pass",
+  "undecided_rule": "a session with fewer than 5 usable features is undecided and never counts as a pass"
+ },
+ "metrics": {
+  "frr": "share of enrolled people whose fused decision was not accept",
+  "far": "share of (owner profile, other person) pairs whose fused decision was accept",
+  "swap_test": "for each owner, a profile trained on each other owner; counted as opened if that foreign profile accepts the owner's sessions",
+  "mimic": "a simulated impostor that copies the owner's gross habits (speeds, dwell, how much is dictated) but not their micro-rhythm"
+ },
+ "thresholds_fixed_not_tuned": "k_bands, fraction_in_band, reliability_floor and the fusion rule were chosen on enrollment data and the generator's stated structure, then frozen in marrow.py before the test split was scored. The test split was not used to pick them; the values in REPORT.md are the first and only scored run at these settings.",
+ "known_limitations": [
+  "synthetic data only; real input has device-specific artefacts this generator does not model",
+  "6 owners per style is a small cohort, so the confidence intervals are wide",
+  "the mouse + keyboard style is the easiest; dictation + slow pointer is the hardest (FRR 0.5 at this operating point)",
+  "the method is a continuity check, not a cryptographic authentication: it raises the cost of an impostor, it does not make impersonation impossible",
+  "nothing here is trained on real recordings, so no privacy claim rests on this run"
+ ]
+}
