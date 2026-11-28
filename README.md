@@ -35,7 +35,7 @@ Python 3.8+. Nothing to install. Files written: `results.json`, `bands.json`.
 python3 marrow.py train profile.json session1.jsonl session2.jsonl session3.jsonl
 python3 marrow.py check profile.json new-session.jsonl
 python3 marrow.py features new-session.jsonl
-python3 tests/test_marrow.py            # 20 self-checks, no network
+python3 tests/test_marrow.py            # 35 self-checks, no network
 ```
 
 `check` prints one session's verdict as JSON and exits 0 when the session passes.
@@ -112,11 +112,19 @@ The simpler vote with a pooled scale is what ships.
   generator put in. They are not evidence about real users; I have not recorded
   a real person and would not, given the condition's own rule that nobody posts
   real movement data.
-- **Wide intervals.** 18 owners makes the FRR interval 0.125–0.509. The FAR is
-  much better estimated because there are 684 applicant people.
-- **Styles differ a lot.** Mouse + keyboard: FRR 0.000 at this operating point.
-  Dictation + slow pointer: FRR 0.500, i.e. half of those owners land on a
-  challenge. It is a useful prototype for that style, not a finished product for it.
+- **Wide intervals — wider than one seed suggests.** 18 owners makes the FRR
+  interval 0.125–0.509 on this seed. Across eight seeds (the bundled one plus
+  seven fresh) the FRR ranges 0.167–0.556 and the FAR 0.0146–0.076, so quote the
+  means (FRR 0.30, FAR 0.05) and not the best seed. The FAR rests on far more
+  decisions (684 applicant people) than the FRR does.
+- **The per-style split is not measurable at this size, and I first reported it as
+  if it were.** Mouse + keyboard FRR 0.000 and dictation 0.500 on the bundled seed
+  looked like a strong style effect; on seven further generated seeds the same
+  frozen rule gives mouse 0.452, dictation 0.262, touch 0.190 mean, which does not
+  even keep the ordering. Pooled over those seeds, mouse 23 of 42 owner decisions
+  and dictation 31 of 42, Fisher p = 0.48. With 18 owner decisions per seed, one
+  owner is worth 0.056 of FRR, so style differences of that size cannot be told
+  from seed noise here. `REPORT.md` has the table and the correction.
 - **Mimics are the easy impostor here.** The generator's mimic copies gross habits
   only, so 0 of 108 is a real result about *that* model of a mimic, not evidence
   that a determined human imitator would be caught.
@@ -142,7 +150,7 @@ FORMAT.md              the recording format, in full
 PREREGISTRATION.json   rules and thresholds frozen before scoring
 REPORT.md              results, ablations, and what did not work
 data/                 150 synthetic sessions + labels.json
-tests/test_marrow.py   20 behavioural self-checks
+tests/test_marrow.py   35 behavioural self-checks
 results.json           output of the last demo run
 bands.json             per-style feature scales derived from the reference cohort
 LICENSE                MIT

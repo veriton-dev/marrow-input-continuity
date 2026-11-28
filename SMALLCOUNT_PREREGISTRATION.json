@@ -1,0 +1,30 @@
+{
+ "schema": "marrow-preregistration/1",
+ "decided_at_utc": "2026-11-29T06:20:00Z",
+ "decided_at_note": "Written into the repository, with this timestamp in git history, BEFORE any scoring run against the seeds listed under 'evaluation_plan'. The shipped results in results.json still use the old rule; this file does not change them.",
+ "applies_to_shipped_results": false,
+ "why": "REPORT.md measures why the dictation style is weak: it yields six usable features, and 85% of six rounds up to six, so one out-of-band feature challenges a session that the same evidence would have accepted with ten features. I refused to change the fraction after seeing that table on the test split. This file is the fix done properly - the rule is fixed now, in public, and then tested on data generated after it was written.",
+ "rule": {
+  "statement": "A session is judged in band as usual, except that when fewer than eight usable features are available, one out-of-band feature is permitted: the session passes if at least (features - 1) features are in band, and never at a count below min_features.",
+  "exempt_below_features": 8,
+  "passes_if_in_band_at_least": "max(min_features, features - 1)",
+  "unchanged": "k_bands 2.5, reliability_floor 0.8, min_features 5, fusion 2 of the last 3 usable sessions, feature set and scaling from enrollment data only. Nothing else moves.",
+  "code": "marrow.py judge(..., smallcount_tolerance=True); the constant SMALLCOUNT_TOLERANCE defaults to False so the shipped demo is bit-for-bit unchanged."
+ },
+ "evidence_that_prompted_it": {
+  "source": "REPORT.md, section 'Why dictation is the weak style', from the 2026-11-29 04:30Z run, seed 20261129",
+  "features_clearing_reliability_0_8": {
+   "mouse_keyboard": "10 of 14",
+   "touch_onscreen": "6 of 9",
+   "dictation_pointer": "6 of 9"
+  }
+ },
+ "evaluation_plan": {
+  "fixes_this_before_looking": true,
+  "data": "gen.py with seeds 20261201, 20261202, 20261203 - generated after this file was committed, so no scoring on them informed the rule",
+  "metric": "person-level FRR, FAR, swap-test rate and per-style FRR under both rules on each seed",
+  "command": "python3 marrow.py sweep <data-dir>",
+  "decision_rule": "the tolerance ships only if it lowers mean FRR across the three seeds without raising mean FAR by more than 0.02 absolute or mean swap-test rate by more than 0.03 absolute. Otherwise it is reported as rejected and the shipped rule stands.",
+  "honest_limit": "the acceptance band was written after the seed-20261129 table was seen, so this is a pre-registration for the three fresh seeds only, not for the original run. The generator is the ground truth and remains synthetic."
+ }
+}

@@ -3,3 +3,4 @@ data/
 data_long/
 results.json
 bands.json
+results_sweep.json

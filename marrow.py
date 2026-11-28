@@ -38,6 +38,13 @@ RELIABILITY_FLOOR = 0.8  # drop features whose between-person spread <= 0.8x wit
 SESSIONS_NEEDED = 2      # 2 of the 3 most recent sessions must pass (fusion)
 WINDOW = 3
 
+# A rule the current results do NOT use. It is written down here, and in
+# SMALLCOUNT_PREREGISTRATION.json with a date, so the next fresh recording set
+# can be scored against a decision rule fixed before that data existed.
+# "permit one out-of-band feature when fewer than eight are usable".
+SMALLCOUNT_TOLERANCE = False
+SMALLCOUNT_EXEMPT_BELOW = 8
+
 # Scale-free by construction: every duration is divided by the same recording's
 # own pace, so a uniformly slower day (tired, late, dictation) cancels out
 # instead of looking like a different person.
@@ -295,7 +302,22 @@ def profile_of(rows, bands):
     return style, {n: st.median(v) for n, v in acc.items() if len(v) >= 2}
 
 
-def judge(raw, style, center, bands, style_fallback=None):
+def need_count(total, smallcount_tolerance=None):
+    """How many in-band features a session of this width must show.
+
+    The shipped rule is ceil(total * FRACTION_IN_BAND). The pre-registered
+    small-count rule (SMALLCOUNT_PREREGISTRATION.json) permits one more miss when
+    the width is below SMALLCOUNT_EXEMPT_BELOW, and never below MIN_FEATURES.
+    """
+    need = int(math.ceil(total * FRACTION_IN_BAND))
+    if smallcount_tolerance is None:
+        smallcount_tolerance = SMALLCOUNT_TOLERANCE
+    if smallcount_tolerance and total < SMALLCOUNT_EXEMPT_BELOW:
+        need = min(need, max(MIN_FEATURES, total - 1))
+    return need
+
+
+def judge(raw, style, center, bands, style_fallback=None, smallcount_tolerance=None):
     """One session against one profile. Never guesses: thin recordings are undecided."""
     d = derive(raw)
     cols = bands.get(style) or bands.get(style_fallback or "", {})
@@ -317,11 +339,14 @@ def judge(raw, style, center, bands, style_fallback=None):
     if total < MIN_FEATURES:
         return {"decision": "undecided", "session_pass": None, "features": total,
                 "reason": "only %d usable features, need %d" % (total, MIN_FEATURES)}
-    need = int(math.ceil(total * FRACTION_IN_BAND))
+    need = need_count(total, smallcount_tolerance)
+    if smallcount_tolerance is None:
+        smallcount_tolerance = SMALLCOUNT_TOLERANCE
     missed.sort(reverse=True)
     return {"decision": "pass" if inside >= need else "fail",
             "session_pass": inside >= need,
             "in_band": inside, "features": total, "need": need,
+            "smallcount_tolerance": bool(smallcount_tolerance),
             "out_of_band": [n for _z, n in missed[:4]]}
 
 
@@ -365,7 +390,7 @@ def wilson(k, n, z=1.96):
     return (max(0.0, c - h), min(1.0, c + h))
 
 
-def evaluate(recs, bands, with_swap=True):
+def evaluate(recs, bands, with_swap=True, smallcount_tolerance=None):
     """Person-level evaluation: applicants are judged by the fused rule over all
     of their test sessions, which is how the system is actually used."""
     owners = sorted({r["person"] for r in recs if r["kind"] == "owner"})
@@ -375,7 +400,9 @@ def evaluate(recs, bands, with_swap=True):
             by_person.setdefault(r["person"], []).append(r)
 
     def verdicts_for(person, center):
-        return [judge(r["features"], r["style"], center, bands) for r in by_person[person]]
+        return [judge(r["features"], r["style"], center, bands,
+                      smallcount_tolerance=smallcount_tolerance)
+                for r in by_person[person]]
 
     genuine, impostor, kinds, by_style = [], [], {}, {}
     swap_trials = swap_opened = 0
@@ -417,7 +444,10 @@ def evaluate(recs, bands, with_swap=True):
         "version": VERSION,
         "freeze": {"k_bands": K_BANDS, "fraction_in_band": FRACTION_IN_BAND,
                    "min_features": MIN_FEATURES, "reliability_floor": RELIABILITY_FLOOR,
-                   "fusion": "%d of the last %d usable sessions" % (SESSIONS_NEEDED, WINDOW)},
+                   "fusion": "%d of the last %d usable sessions" % (SESSIONS_NEEDED, WINDOW),
+                   "smallcount_tolerance": (SMALLCOUNT_TOLERANCE if smallcount_tolerance is None
+                                            else bool(smallcount_tolerance)),
+                   "smallcount_exempt_below": SMALLCOUNT_EXEMPT_BELOW},
         "genuine": {"people": len(genuine), "accepted": g_acc, "frr": round(frr, 4),
                     "frr_ci95": [round(x, 4) for x in wilson(len(genuine) - g_acc, len(genuine))]},
         "impostor": {"people": len(impostor), "accepted": i_acc, "far": round(far, 4),
@@ -552,16 +582,46 @@ def cmd_features(args):
     return 0
 
 
+def cmd_sweep(args):
+    """Score one recording set under the shipped rule and under the
+    pre-registered small-count tolerance, side by side, without changing either."""
+    root = args[0] if args else "data"
+    if not os.path.exists(os.path.join(root, "labels.json")):
+        print("no %s/labels.json" % root)
+        return 2
+    labels, recs = load_dataset(root)
+    bands = build_bands(recs)
+    out = {"data_root": root, "data_sha256": dataset_hash(root, labels),
+           "sessions": len(recs), "rules": {}}
+    for tag, tol in (("shipped", False), ("smallcount", True)):
+        res = evaluate(recs, bands, smallcount_tolerance=tol)
+        out["rules"][tag] = {k: res[k] for k in
+                             ("freeze", "genuine", "impostor", "far_by_kind",
+                              "frr_by_style", "swap_test")}
+    a, b = out["rules"]["shipped"], out["rules"]["smallcount"]
+    out["delta"] = {
+        "frr": round(b["genuine"]["frr"] - a["genuine"]["frr"], 4),
+        "far": round(b["impostor"]["far"] - a["impostor"]["far"], 4),
+        "swap_rate": (round((b["swap_test"]["rate"] or 0) - (a["swap_test"]["rate"] or 0), 4)),
+        "frr_by_style": {k: round(b["frr_by_style"][k]["frr"] - v["frr"], 4)
+                         for k, v in a["frr_by_style"].items()},
+    }
+    print(json.dumps(out, indent=1, sort_keys=True))
+    with open("results_sweep.json", "w", encoding="utf-8") as fh:
+        json.dump(out, fh, indent=1, sort_keys=True)
+    return 0
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__.strip().splitlines()[0])
-        print("usage: marrow.py {demo|train|check|features} ...")
+        print("usage: marrow.py {demo|train|check|features|sweep} ...")
         return 2
     cmd, args = argv[1], argv[2:]
     table = {"demo": cmd_demo, "train": cmd_train, "check": cmd_check,
-             "features": cmd_features}
+             "features": cmd_features, "sweep": cmd_sweep}
     if cmd not in table:
-        print("unknown command %r (try demo, train, check, features)" % cmd)
+        print("unknown command %r (try demo, train, check, features, sweep)" % cmd)
         return 2
     if cmd in ("check", "features") and not args:
         print("usage: marrow.py %s FILE..." % cmd)

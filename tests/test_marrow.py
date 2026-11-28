@@ -256,6 +256,46 @@ def main():
     check("hand-written other person does not pass",
           not json.loads(other.stdout)["session_pass"], other.stdout[:200])
 
+
+    # 9. the pre-registered small-count rule is inert unless asked for, and does
+    # exactly one thing when it is: one extra miss is tolerated below the cutoff.
+    check("shipped need for 6 features is 6 (85% of 6 rounds up)",
+          M.need_count(6) == 6, str(M.need_count(6)))
+    check("small-count rule needs 5 of 6", M.need_count(6, True) == 5, str(M.need_count(6, True)))
+    check("small-count rule leaves 8 features at 7", M.need_count(8, True) == 7,
+          str(M.need_count(8, True)))
+    check("small-count rule ignores a 12-feature session",
+          M.need_count(12, True) == M.need_count(12) == 11, str(M.need_count(12, True)))
+    check("small-count rule cannot go below min_features",
+          M.need_count(5, True) == M.MIN_FEATURES, str(M.need_count(5, True)))
+    check("the shipped default keeps SMALLCOUNT_TOLERANCE off", M.SMALLCOUNT_TOLERANCE is False)
+    check("SMALLCOUNT_EXEMPT_BELOW is eight", M.SMALLCOUNT_EXEMPT_BELOW == 8)
+    # end-to-end: the same real recording judged both ways, and a session that
+    # fails only because of the 85% rounding must flip, not everything else.
+    labels, recs = M.load_dataset(os.path.join(HERE, "data"))
+    bands = M.build_bands(recs)
+    flipped = total = 0
+    for owner in sorted({r["person"] for r in recs if r["kind"] == "owner"}):
+        mine = [r for r in recs if r["person"] == owner and r["split"] == "enroll"]
+        style, center = M.profile_of(mine, bands)
+        for r in [r for r in recs if r["person"] == owner and r["split"] == "test"]:
+            a = M.judge(r["features"], r["style"], center, bands, smallcount_tolerance=False)
+            b = M.judge(r["features"], r["style"], center, bands, smallcount_tolerance=True)
+            if a["session_pass"] is None and b["session_pass"] is None:
+                continue
+            total += 1
+            flipped += 1 if (a["session_pass"] != b["session_pass"]) else 0
+    check("on the bundled set the rule changes few sessions, not all of them",
+          0 < flipped <= total / 2 and total > 20, "flipped %d of %d" % (flipped, total))
+
+    # 10. the preregistration file names the rule, its date, and that it is unused
+    pre = json.load(open(os.path.join(HERE, "SMALLCOUNT_PREREGISTRATION.json"), encoding="utf-8"))
+    check("preregistration declares a date", bool(pre.get("decided_at_utc")), str(pre.get("decided_at_utc")))
+    check("preregistration says the rule is not used by the shipped results",
+          pre.get("applies_to_shipped_results") is False)
+    check("preregistration states the rule in words",
+          "fewer than eight" in json.dumps(pre).lower())
+
     # 8. no network, no writes outside the working directory
     src = open(os.path.join(HERE, "marrow.py"), encoding="utf-8").read()
     for banned in ("import socket", "import requests", "urllib", "http://", "https://"):

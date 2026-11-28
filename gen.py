@@ -14,7 +14,7 @@ owner's gross habits (average speeds, dwell, how much is dictated) but keeps
 its own micro-rhythm (jitter, pause pattern, key-interval autocorrelation),
 which is exactly the split the report measures.
 
-Run: python3 gen.py [OUTDIR] -> writes OUTDIR/*.jsonl, labels.json, seed.json
+Run: python3 gen.py [OUTDIR] [SEED] -> writes OUTDIR/*.jsonl, labels.json, seed.json
 """
 
 import json
@@ -163,7 +163,7 @@ def session(rng, style, p, condition="normal", day=0):
 
 def main(argv):
     out = argv[1] if len(argv) > 1 else "data"
-    seed = 20261129
+    seed = int(argv[2]) if len(argv) > 2 else 20261129
     os.makedirs(out, exist_ok=True)
     rng = random.Random(seed)
     labels = {"schema": SCHEMA + "-labels", "seed": seed,
