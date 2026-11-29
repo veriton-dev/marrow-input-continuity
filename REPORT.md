@@ -22,10 +22,16 @@ reads like success.
 
 **What does not fix it.** Estimating the width from the one person's own three
 enrollment sessions. They are mutually consistent by construction, so the sd is
-biased low by the small-sample factor and the band is too tight for the next
-session — measured FAR **1.000**, accepting any stranger. Transferring another
-style's widths gave FRR 0.472 (dictation widths) or 0.222 at FAR 0.157 (touch
-widths): the widths are a property of the input dynamics, not portable.
+biased low and the band is too tight for the next session: measured FRR **0.690**
+at FAR 0.067, seven seeds — it refuses the real user two times in three rather
+than letting a stranger in. Transferring another style's widths gave FRR 0.472
+(dictation widths) or 0.222 at FAR 0.157 (touch widths): the widths are a property
+of the input dynamics, not portable.
+
+An earlier version of this paragraph said own-session width measured FAR 1.000.
+That was a bug in my test harness — `decide()` returns a dict and `if decide(...)`
+is always true, so the harness counted every applicant as opened. The corrected
+measurement is above and the conclusion is unchanged.
 
 **What fixes it.** A same-style calibration cohort. `marrow.py calibrate` pools
 6 people × 2 sessions of the new style, which restores all 9 features and measures

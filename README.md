@@ -61,7 +61,8 @@ python3 marrow.py calibrate bands.json alice__1.jsonl alice__2.jsonl \
 Group one person's recordings with `__` in the filename (`alice__1.jsonl`,
 `alice__2.jsonl`) or one directory per person. At least four people are required,
 and `calibrate` refuses fewer, because a single person's own sessions always look
-consistent: the width comes out too narrow, and a stranger then passes. Measured
+consistent, so the width comes out too narrow and the band rejects that same
+person's later sessions (measured FRR 0.690, seven seeds). Measured
 on a held-out style with six calibration people: FRR **0.214** and FAR **0.152**
 (seven seeds), where without calibration the same data gives FRR **1.000** and FAR
 0.000 — recognition of nobody.

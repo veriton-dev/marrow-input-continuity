@@ -53,10 +53,10 @@ SMALLCOUNT_EXEMPT_BELOW = 8
 #
 # The fix is a same-style calibration cohort (`marrow.py calibrate`), not a
 # guess. Estimating the width from the one person's own 3 sessions was tried
-# and rejected: the width is then biased low by the 1/sqrt(n-1) small-sample
-# factor, the band is too tight for everyone, and measured FAR rises to 1.000 --
-# it accepts any stranger. A calibration cohort of 6 people restores all 9
-# features and measures FRR 0.214 / FAR 0.152.
+# and rejected: the sd of three consistent sessions is biased low, the band comes
+# out too tight, and measured FRR is 0.690 at FAR 0.067 -- it refuses the real
+# user, it does not let a stranger in. A calibration cohort of 6 people restores
+# all 9 features and measures FRR 0.214 / FAR 0.152.
 CALIBRATION_MIN_PEOPLE = 4
 
 # Scale-free by construction: every duration is divided by the same recording's
@@ -599,7 +599,7 @@ def cmd_calibrate(args):
     Give recordings from several people of the SAME style (4 or more; 6 measured
     best). Each person should have 2-3 sessions. Their pooled within-person spread
     is what the bands need, and a cohort is the only honest source of it: one
-    person's own sessions underestimate the width and accept strangers.
+    person's own sessions underestimate the width and reject that same person.
     """
     if len(args) < 1:
         print("usage: marrow.py calibrate BANDS.json REC.jsonl [REC2.jsonl ...]")
@@ -626,7 +626,8 @@ def cmd_calibrate(args):
     if people < CALIBRATION_MIN_PEOPLE:
         print("error: %d people is not enough to estimate across-person spread (need %d). "
               "One person's own sessions always look consistent, so the width comes out "
-              "too narrow and strangers pass." % (people, CALIBRATION_MIN_PEOPLE))
+              "too narrow and the person's own later sessions are refused."
+              % (people, CALIBRATION_MIN_PEOPLE))
         return 2
     bands = json.load(open(out, encoding="utf-8")) if os.path.exists(out) else {}
     new = build_bands(recs)

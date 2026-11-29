@@ -361,6 +361,17 @@ def main():
     else:
         os.remove(os.path.join(HERE, "bands.json"))
 
+    # 14. decide() returns a dict, never a bare bool. A harness that writes
+    #     `if decide(...)` is always true and silently reports every applicant as
+    #     accepted -- that produced a published FAR of 1.000 that was wrong.
+    v = M.decide([{"session_pass": False}, {"session_pass": False}, {"session_pass": False}])
+    check("decide returns a dict with a decision key", isinstance(v, dict) and "decision" in v)
+    check("decide on all-fail sessions rejects", v["decision"] == "reject", v.get("decision"))
+    v2 = M.decide([{"session_pass": True}, {"session_pass": True}, {"session_pass": False}])
+    check("decide on two-of-three passes accepts", v2["decision"] == "accept", v2.get("decision"))
+    check("truthiness of a reject verdict is not a reliable test",
+          bool(v) is True, "a reject dict is still truthy, so `if decide(...)` is a bug")
+
     # 8. no network, no writes outside the working directory
     src = open(os.path.join(HERE, "marrow.py"), encoding="utf-8").read()
     for banned in ("import socket", "import requests", "urllib", "http://", "https://"):
