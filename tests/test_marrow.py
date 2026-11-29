@@ -296,6 +296,71 @@ def main():
     check("preregistration states the rule in words",
           "fewer than eight" in json.dumps(pre).lower())
 
+    # 11. an uncalibrated style is refused, and says how to fix it -- never a
+    #     profile that silently recognises nobody. Measured on a held-out style,
+    #     the shipped behaviour was 0 of 6 owners recognised (FRR 1.000).
+    import gen as G
+    rng = random.Random(20261130)
+    NEW = "test_uncalibrated_style"
+    G.STYLES[NEW] = dict(G.STYLES["dictation_pointer"])
+    person = G.draw_person(rng, NEW)
+    td2 = tempfile.mkdtemp()
+    files = []
+    for k in range(3):
+        h, ev = G.session(rng, NEW, person, "normal", 0)
+        fp = write_rec(td2, "u%d.jsonl" % k, ev, style=NEW)
+        files.append(fp)
+    bands_before = os.path.join(td2, "bands.before.json")
+    have = os.path.exists(os.path.join(HERE, "bands.json"))
+    if have:
+        import shutil as _sh
+        _sh.copy(os.path.join(HERE, "bands.json"), bands_before)
+    prof = os.path.join(td2, "p.json")
+    r = subprocess.run([sys.executable, os.path.join(HERE, "marrow.py"), "train", prof] + files,
+                       cwd=HERE, capture_output=True, text=True)
+    out = r.stdout + r.stderr
+    check("train refuses a style with no calibration", r.returncode != 0, out[:120])
+    check("the refusal names the calibrate command", "calibrate" in out)
+    check("the refusal does not write a profile", not os.path.exists(prof))
+
+    # 12. a real calibration cohort restores the features and separates people
+    cal = []
+    for i in range(6):
+        cp = G.draw_person(rng, NEW)
+        for k in range(2):
+            h, ev = G.session(rng, NEW, cp, "normal", 0)
+            cal.append(write_rec(td2, "p%d__%d.jsonl" % (i, k), ev, style=NEW))
+    bands_file = os.path.join(td2, "bands.json")
+    r = subprocess.run([sys.executable, os.path.join(HERE, "marrow.py"), "calibrate",
+                        bands_file] + cal, cwd=HERE, capture_output=True, text=True)
+    check("calibrate succeeds from 6 people", r.returncode == 0, (r.stdout + r.stderr)[:120])
+    got = json.load(open(bands_file, encoding="utf-8"))
+    check("calibration yields usable feature widths", len(got.get(NEW, {})) >= 5,
+          "features=%d" % len(got.get(NEW, {})))
+
+    # calibrate must refuse a single person: their own sessions look consistent
+    one = [write_rec(td2, "solo__%d.jsonl" % k, G.session(rng, NEW, person, "normal", 0)[1], style=NEW)
+           for k in range(3)]
+    r = subprocess.run([sys.executable, os.path.join(HERE, "marrow.py"), "calibrate",
+                        os.path.join(td2, "b2.json")] + one, cwd=HERE, capture_output=True, text=True)
+    check("calibrate refuses a single person", r.returncode != 0)
+    check("the single-person refusal explains the bias",
+          "too narrow" in (r.stdout + r.stderr) or "spread" in (r.stdout + r.stderr))
+
+    # 13. demo must not erase a calibration the user added
+    before = json.load(open(bands_file, encoding="utf-8"))
+    import shutil as _sh
+    _sh.copy(bands_file, os.path.join(HERE, "bands.json"))
+    subprocess.run([sys.executable, os.path.join(HERE, "marrow.py"), "demo"],
+                   cwd=HERE, capture_output=True, text=True)
+    after = json.load(open(os.path.join(HERE, "bands.json"), encoding="utf-8"))
+    check("demo keeps a calibrated style it does not know about", NEW in after,
+          "styles after=%s" % sorted(after))
+    if have:
+        _sh.copy(bands_before, os.path.join(HERE, "bands.json"))
+    else:
+        os.remove(os.path.join(HERE, "bands.json"))
+
     # 8. no network, no writes outside the working directory
     src = open(os.path.join(HERE, "marrow.py"), encoding="utf-8").read()
     for banned in ("import socket", "import requests", "urllib", "http://", "https://"):

@@ -45,6 +45,20 @@ WINDOW = 3
 SMALLCOUNT_TOLERANCE = False
 SMALLCOUNT_EXEMPT_BELOW = 8
 
+# An input style nobody in the reference cohort used (a new device, dictation,
+# a lip joystick) has no pooled across-person spread, so build_bands has nothing
+# to estimate. Every feature is then dropped and, measured on seven fresh seeds,
+# NO owner of that style is recognised at all -- FRR 1.000, not 0.278. That is
+# silent: `train` used to write a profile that can only ever reject.
+#
+# The fix is a same-style calibration cohort (`marrow.py calibrate`), not a
+# guess. Estimating the width from the one person's own 3 sessions was tried
+# and rejected: the width is then biased low by the 1/sqrt(n-1) small-sample
+# factor, the band is too tight for everyone, and measured FAR rises to 1.000 --
+# it accepts any stranger. A calibration cohort of 6 people restores all 9
+# features and measures FRR 0.214 / FAR 0.152.
+CALIBRATION_MIN_PEOPLE = 4
+
 # Scale-free by construction: every duration is divided by the same recording's
 # own pace, so a uniformly slower day (tired, late, dictation) cancels out
 # instead of looking like a different person.
@@ -491,6 +505,24 @@ def print_report(res):
           % (s["opened_foreign"], s["trials"], s["rate"]))
 
 
+def build_reference_bands(root=None, quiet=False):
+    """Regenerate the bundled synthetic cohort and return its per-style bands.
+
+    Used when bands.json does not exist yet (a fresh clone). Deterministic: gen.py
+    is seeded, so this always yields the same reference scales.
+    """
+    root = root or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+    if not os.path.exists(os.path.join(root, "labels.json")):
+        if not quiet:
+            print("no %s/labels.json; generating the synthetic reference cohort" % root)
+        import subprocess
+        subprocess.run([sys.executable,
+                        os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen.py"),
+                        root], check=True)
+    _, recs = load_dataset(root)
+    return build_bands(recs)
+
+
 def cmd_demo(args):
     root = args[0] if args else "data"
     if not os.path.exists(os.path.join(root, "labels.json")):
@@ -511,12 +543,101 @@ def cmd_demo(args):
     print_report(res)
     with open("results.json", "w", encoding="utf-8") as fh:
         json.dump(res, fh, indent=1, sort_keys=True)
+    written = {style: {n: {"within": round(v["within"], 6),
+                           "reliability": round(v["reliability"], 4)}
+                       for n, v in cols.items()}
+               for style, cols in bands.items()}
+    if os.path.exists(BANDS_FILE):
+        # A calibration the operator added for their own input style is not part of
+        # the bundled cohort. Merging keeps it; overwriting would silently delete it
+        # and make their recordings unrecognisable again.
+        try:
+            existing = json.load(open(BANDS_FILE, encoding="utf-8"))
+        except (ValueError, OSError):
+            existing = {}
+        added = sorted(set(existing) - set(written))
+        for st_name, cols in existing.items():
+            if st_name not in written and cols:
+                written[st_name] = cols
+        if added:
+            print("kept %d calibrated style(s) not in the bundled cohort: %s"
+                  % (len(added), ", ".join(added)))
     with open(BANDS_FILE, "w", encoding="utf-8") as fh:
-        json.dump({style: {n: {"within": round(v["within"], 6),
-                              "reliability": round(v["reliability"], 4)}
-                           for n, v in cols.items()}
-                   for style, cols in bands.items()}, fh, indent=1, sort_keys=True)
+        json.dump(written, fh, indent=1, sort_keys=True)
     print("\nwrote results.json and %s" % BANDS_FILE)
+    return 0
+
+
+def person_of(path, header=None):
+    """Which person a calibration recording belongs to.
+
+    Filename wins because a collector usually names files, and one person's
+    sessions must group together: `alice__1.jsonl`, `alice__2.jsonl`. Accepts a
+    directory-per-person layout too (`alice/1.jsonl`). Falls back to the header's
+    session_id. Two sessions that group wrongly would make the spread look tiny.
+    """
+    base = os.path.basename(path)
+    stem = os.path.splitext(base)[0]
+    if "__" in stem:
+        who = stem.split("__", 1)[0]
+        if who:
+            return who
+    parent = os.path.basename(os.path.dirname(os.path.abspath(path)))
+    if parent and parent not in ("", ".", os.path.basename(os.getcwd())):
+        # a per-person directory, but only when the file is not alone at the root
+        if os.path.isdir(os.path.dirname(os.path.abspath(path))) and parent not in (
+                "runtime-tmp", "tmp", "recordings", "data"):
+            return parent
+    if header and header.get("session_id"):
+        return str(header["session_id"])
+    return stem
+
+
+def cmd_calibrate(args):
+    """Add a calibration cohort for an input style the reference set does not cover.
+
+    Give recordings from several people of the SAME style (4 or more; 6 measured
+    best). Each person should have 2-3 sessions. Their pooled within-person spread
+    is what the bands need, and a cohort is the only honest source of it: one
+    person's own sessions underestimate the width and accept strangers.
+    """
+    if len(args) < 1:
+        print("usage: marrow.py calibrate BANDS.json REC.jsonl [REC2.jsonl ...]")
+        print("       recordings from >= %d different people, same style" % CALIBRATION_MIN_PEOPLE)
+        print("       group each person's files by name: alice__1.jsonl, alice__2.jsonl")
+        return 2
+    out = args[0]
+    paths = args[1:]
+    if not paths:
+        print("no recordings given")
+        return 2
+    recs = []
+    for p in paths:
+        header, events = read_recording(p)
+        recs.append({"style": header.get("style", "unknown"),
+                     "person": person_of(p, header),
+                     "split": "enroll", "features": features(events)})
+    styles = {r["style"] for r in recs}
+    if len(styles) != 1:
+        print("all calibration recordings must share one style, got %s" % sorted(styles))
+        return 2
+    style = styles.pop()
+    people = len({r["person"] for r in recs})
+    if people < CALIBRATION_MIN_PEOPLE:
+        print("error: %d people is not enough to estimate across-person spread (need %d). "
+              "One person's own sessions always look consistent, so the width comes out "
+              "too narrow and strangers pass." % (people, CALIBRATION_MIN_PEOPLE))
+        return 2
+    bands = json.load(open(out, encoding="utf-8")) if os.path.exists(out) else {}
+    new = build_bands(recs)
+    cols = new.get(style, {})
+    if not cols:
+        print("error: no feature could be measured for style %r; check the recordings" % style)
+        return 2
+    bands[style] = cols
+    json.dump(bands, open(out, "w", encoding="utf-8"), indent=1, sort_keys=True)
+    print("calibrated style %r from %d people / %d sessions: %d features in %s"
+          % (style, people, len(recs), len(cols), out))
     return 0
 
 
@@ -535,16 +656,31 @@ def cmd_train(args):
     if len(styles) != 1:
         print("all recordings for one profile must share a style, got %s" % sorted(styles))
         return 2
+    style = {r["style"] for r in recs}.pop() if len({r["style"] for r in recs}) == 1 else None
     if os.path.exists(BANDS_FILE):
         bands = json.load(open(BANDS_FILE, encoding="utf-8"))
         source = BANDS_FILE
     else:
-        print("warning: %s missing, so feature scale cannot be estimated; run 'demo' first"
-              % BANDS_FILE)
-        bands = {}
-        source = None
-    style, center = profile_of(recs, bands)
-    json.dump({"version": VERSION, "style": style, "profile": center, "bands": bands,
+        # A fresh clone has no bands.json yet. Build the reference cohort from the
+        # bundled generator instead of leaving the caller with zero feature scales,
+        # which silently makes every profile recognise nobody.
+        print("note: %s missing; building the reference cohort from the bundled "
+              "generator instead of refusing to train" % BANDS_FILE)
+        bands = build_reference_bands(quiet=True)
+        json.dump(bands, open(BANDS_FILE, "w", encoding="utf-8"), indent=1, sort_keys=True)
+        source = BANDS_FILE + " (generated)"
+    effective = dict(bands)
+    if style not in effective:
+        print("error: style %r has no calibration. The reference cohort does not cover "
+              "it, so no feature width is known and every session would be refused.\n"
+              "       Calibrate it once from a few people who use that input style:\n"
+              "         python3 marrow.py calibrate %s MY_RECORDINGS/*.jsonl\n"
+              "       (measured on a held-out style: without calibration 0 of 6 owners "
+              "recognised, FRR 1.000; with a 6-person calibration FRR 0.214 / FAR 0.152)"
+              % (style, BANDS_FILE))
+        return 2
+    style, center = profile_of(recs, effective)
+    json.dump({"version": VERSION, "style": style, "profile": center, "bands": effective,
                "bands_source": source,
                "freeze": {"k_bands": K_BANDS, "fraction_in_band": FRACTION_IN_BAND,
                           "min_features": MIN_FEATURES, "reliability_floor": RELIABILITY_FLOOR,
@@ -615,13 +751,14 @@ def cmd_sweep(args):
 def main(argv):
     if len(argv) < 2:
         print(__doc__.strip().splitlines()[0])
-        print("usage: marrow.py {demo|train|check|features|sweep} ...")
+        print("usage: marrow.py {demo|calibrate|train|check|features|sweep} ...")
         return 2
     cmd, args = argv[1], argv[2:]
-    table = {"demo": cmd_demo, "train": cmd_train, "check": cmd_check,
+    table = {"demo": cmd_demo, "calibrate": cmd_calibrate, "train": cmd_train,
+             "check": cmd_check,
              "features": cmd_features, "sweep": cmd_sweep}
     if cmd not in table:
-        print("unknown command %r (try demo, train, check, features, sweep)" % cmd)
+        print("unknown command %r (try demo, calibrate, train, check, features, sweep)" % cmd)
         return 2
     if cmd in ("check", "features") and not args:
         print("usage: marrow.py %s FILE..." % cmd)

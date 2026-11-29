@@ -35,8 +35,39 @@ Python 3.8+. Nothing to install. Files written: `results.json`, `bands.json`.
 python3 marrow.py train profile.json session1.jsonl session2.jsonl session3.jsonl
 python3 marrow.py check profile.json new-session.jsonl
 python3 marrow.py features new-session.jsonl
-python3 tests/test_marrow.py            # 35 self-checks, no network
+python3 tests/test_marrow.py            # 41 self-checks, no network
 ```
+
+### If your input style is not one of the three bundled ones
+
+The bundled cohort covers `mouse_keyboard`, `dictation_pointer` and
+`touch_onscreen`. If your recordings carry a different `style` label — a head
+mouse, switch access, sip-and-puff, a lip-operated joystick — `train` **refuses**
+and tells you so, because no feature width is known for that style.
+
+That refusal is the honest answer, and it is the fix for a real defect. With no
+width to measure against, every feature is dropped; measured on a held-out style
+across seven fresh seeds, **0 of 6 owners were recognised — FRR 1.000, not the
+0.278 in the headline table**. The old code wrote that dead profile without a
+word.
+
+Calibrate the style once, from a handful of people who use it:
+
+```bash
+python3 marrow.py calibrate bands.json alice__1.jsonl alice__2.jsonl \
+                                        bob__1.jsonl  bob__2.jsonl  chen__1.jsonl ...
+```
+
+Group one person's recordings with `__` in the filename (`alice__1.jsonl`,
+`alice__2.jsonl`) or one directory per person. At least four people are required,
+and `calibrate` refuses fewer, because a single person's own sessions always look
+consistent: the width comes out too narrow, and a stranger then passes. Measured
+on a held-out style with six calibration people: FRR **0.214** and FAR **0.152**
+(seven seeds), where without calibration the same data gives FRR **1.000** and FAR
+0.000 — recognition of nobody.
+
+`demo` merges rather than overwrites `bands.json`, so a calibration you added for
+your own style survives a later `demo`.
 
 `check` prints one session's verdict as JSON and exits 0 when the session passes.
 A single session is never an accept/reject on its own — `decide()` fuses the last

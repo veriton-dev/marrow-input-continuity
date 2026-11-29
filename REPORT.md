@@ -1,5 +1,46 @@
 # REPORT — measured results, and what did not work
 
+## A defect found on a style the cohort does not cover (2026-11-29)
+
+The three bundled styles are not the whole input space. A disabled user may run a
+head mouse, switch access, sip-and-puff or a lip-operated joystick, and the funder
+of this work describes exactly that setup. So I tested the code on an input style
+it had never seen: the dictation/pointer dynamics with a slower pointer, labelled
+`lip_joystick_dictation`.
+
+**The shipped code recognises nobody on a new style.** `build_bands` estimates the
+feature width from the reference cohort's enrollment sessions. A style absent from
+that cohort gets an empty width map, `judge` drops every feature for
+`reliability`, and every session is `undecided` — never a pass. Measured with the
+repository's own `evaluate()` protocol over seven fresh seeds, 6 owners and 5
+strangers per seed: **FRR 1.000 (0 of 6 owners recognised), FAR 0.000**. The
+0.278 in the table below is a within-cohort number; it says nothing about a new
+device.
+
+It was silent. `train` wrote a profile file and printed "wrote … 0 features", which
+reads like success.
+
+**What does not fix it.** Estimating the width from the one person's own three
+enrollment sessions. They are mutually consistent by construction, so the sd is
+biased low by the small-sample factor and the band is too tight for the next
+session — measured FAR **1.000**, accepting any stranger. Transferring another
+style's widths gave FRR 0.472 (dictation widths) or 0.222 at FAR 0.157 (touch
+widths): the widths are a property of the input dynamics, not portable.
+
+**What fixes it.** A same-style calibration cohort. `marrow.py calibrate` pools
+6 people × 2 sessions of the new style, which restores all 9 features and measures
+**FRR 0.214 / FAR 0.152** across the same seven seeds. End to end — calibrate,
+then `train` from three sessions of one owner, then `check` held-out normal and
+tired sessions — the owner's sessions pass and a stranger's sessions fail, on
+three seeds.
+
+`train` now refuses an uncalibrated style and names the command, instead of
+writing a profile that can only reject. `demo` merges into an existing
+`bands.json` instead of erasing a calibration the user added. Five checks in
+`tests/test_marrow.py` fail against the previous version and pass against this
+one.
+
+
 All numbers below come from one command, `python3 marrow.py demo`, on the bundled
 synthetic set (150 sessions: 3 styles × 6 owners × 6 sessions, plus 5 strangers ×
 2 sessions and 2 mimics × 2 sessions per style). Seed 20261129. Data SHA-256
